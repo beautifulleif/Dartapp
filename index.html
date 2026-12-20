@@ -98,23 +98,27 @@ class Detector{
   const f=Math.sqrt(f2),A=[a[0]/f,a[1]/f,a[2]],B=[b[0]/f,b[1]/f,b[2]],C=[c[0]/f,c[1]/f,1],l=(Math.hypot(...A)+Math.hypot(...B))/2,n=[A[1]*B[2]-A[2]*B[1],A[2]*B[0]-A[0]*B[2],A[0]*B[1]-A[1]*B[0]].map(v=>-v/l);
   /* x høyre, y ned: ut av skiva er mot kamera, altså minkende dybde */
   const sg=n[2]>0?-1:1;this.lift=(x,y,z)=>{const p=[0,1,2].map(i=>A[i]*x+B[i]*y+C[i]+sg*n[i]*z);return[f*p[0]/p[2]+cx,f*p[1]/p[2]+cy]}}
- reset(){this.ref=this.empty=this.prev=null;this.still=this.odd=0;this.seen=0;this.one=this.last=0}
+ reset(){this.ref=this.empty=this.prev=null;this.still=this.odd=0;this.seen=0;this.last=0;this.masks=[];this.hand=false}
+ /* en pil er borte når stedet der den satt igjen ligner den tomme skiva */
+ gone(g){const o=this.off(g,this.empty),E=this.empty;return this.masks.filter(m=>{let n=0;for(const i of m)if(Math.abs(g[i]-E[i]-o)>24)n++;return n<m.length*.35}).length}
  gray(img){const{W,H,x0,y0,w}=this,g=new Float32Array(W*H);for(let y=0,k=0;y<H;y++)for(let x=0,i=((y+y0)*w+x0)*4;x<W;x++,i+=4)g[k++]=img[i]*.3+img[i+1]*.59+img[i+2]*.11;return g}
  off(a,b){const s=[];for(let i=0;i<a.length;i+=97)s.push(a[i]-b[i]);s.sort((p,q)=>p-q);return s[s.length>>1]}
  frac(a,b,t){const o=this.off(a,b);let n=0;for(let i=0;i<a.length;i++)if(Math.abs(a[i]-b[i]-o)>t)n++;return n/a.length}
  tick(img,accept=true){const g=this.gray(img);
   if(!this.ref){this.ref=this.empty=this.prev=g;return{s:'klar'}}
-  const mv=this.frac(g,this.prev,20);this.prev=g;if(mv>.0012){this.still=0;return{s:'ser'}}
+  const mv=this.frac(g,this.prev,20);this.prev=g;if(mv>.03)this.hand=true;if(mv>.0012){this.still=0;return{s:'ser'}}
   if(++this.still<4)return{s:'ser'};
   const f=this.frac(g,this.ref,24),e=this.frac(g,this.empty,24);
-  if(this.seen&&e<this.one*.3){this.ref=this.empty=g;this.seen=0;this.last=this.odd=0;return{s:'klar',pulled:true}}
-  if(f<.0008){this.odd=0;const r=this.ref;for(let i=0;i<r.length;i++)r[i]+=(g[i]-r[i])*.08;return{s:this.seen?'ser':'klar'}}
+  const away=this.seen?this.gone(g):0;
+  if(this.seen&&away===this.seen&&e<.12){this.ref=this.empty=g;this.seen=0;this.last=this.odd=0;this.masks=[];this.hand=false;return{s:'klar',pulled:true}}
+  if(!this.seen&&this.hand&&f<.0008){this.hand=false;return{s:'klar',cleared:true}}
+  if(f<.0008){this.odd=0;const r=this.ref,E=this.empty;for(let i=0;i<r.length;i++){const c=(g[i]-r[i])*.08;r[i]+=c;if(E!==r)E[i]+=c}return{s:this.seen?'ser':'klar'}}
   if(f>.2)return{s:++this.odd>30?'flyttet':'blokkert'};
-  if(this.seen&&e<=this.last)return{s:'drar'};
+  if(this.seen&&(away||e<=this.last))return{s:'drar'};
   if(!accept)return{s:'full'};
   const tip=this.find(g);
   if(!tip){if(++this.odd>24){this.ref=g;this.odd=0}return{s:'uklar'}}
-  this.ref=g.slice();this.odd=0;this.seen++;if(this.seen===1)this.one=e;this.last=e;
+  const o=this.off(g,this.ref),mk=[];for(let i=0;i<g.length;i++)if(Math.abs(g[i]-this.ref[i]-o)>24)mk.push(i);this.masks.push(mk);this.ref=g.slice();this.odd=0;this.hand=false;this.seen++;this.last=e;
   const p=[tip[0]+this.x0,tip[1]+this.y0],b=ap(this.toBoard,...p);return{s:'pil',dart:{...scoreAt(...b),x:b[0],y:b[1]}}}
  find(g){const{W,H,ref}=this,o=this.off(g,ref),N=W*H,d=new Float32Array(N);
   for(let i=0;i<N;i++)d[i]=Math.abs(g[i]-ref[i]-o);
@@ -249,7 +253,7 @@ function act(c,a){if(role!=='host')return link&&link.open?link.send({t:'cmd',c,a
  else if(c==='set'){const i=a?.i|0;if(!(i>=0&&i<G.darts.length))return;push();G.darts[i]=cleanDart(a.d);S=play(G);G.darts.length=S.k;called()}
  else if(c==='del'){const i=a|0;if(!(i>=0&&i<G.darts.length))return;push();G.darts.splice(i,1);S=play(G)}
  else if(c==='next'){push();if(done()){const last=S.win!=null&&G.wins[S.win]+1>=G.legs||S.end,n=G.names.length;if(last)G.wins=G.wins.map(()=>0);else G.wins[S.win]++;G.first=(G.first+1)%n;G.turns=[];G.darts=[];G.nums=draw(n)}
-  else{G.turns.push(G.darts);G.darts=[]}S=play(G);if(S.win!=null)called();else if(G.g==='x01'&&S.p[S.i].left<=170&&!S.k)say(G.names[S.i]+', '+S.p[S.i].left)}
+  else{G.turns.push(G.darts);G.darts=[]}S=play(G);if(S.win!=null)called();else{const x=G.g==='x01'&&S.p[S.i].left<=170?S.p[S.i].left:'';if(G.names.length>1||x)say(G.names[S.i]+(x?', '+x:' sin tur'))}}
  else if(c==='undo'){if(!hist.length)return;G=JSON.parse(hist.pop());S=play(G)}
  else if(c==='new'){push();G=clean({...a,turns:[],darts:[],wins:[],first:0,nums:null});S=play(G)}
  render()}
@@ -278,7 +282,7 @@ function frame(){if(sim.on)sim.draw(wc);else{const v=$('vid');if(v.readyState<2)
  vc.drawImage(work,0,0);
  if(mode==='cal'){if(!pts)pts=startPts();grid(homog(CAL,pts));pts.forEach(([x,y],i)=>{vc.beginPath();vc.arc(x,y,20,0,7);vc.lineWidth=5;vc.strokeStyle='#fff';vc.stroke();vc.beginPath();vc.arc(x,y,3,0,7);vc.fillStyle='#fff';vc.fill();vc.font='700 30px sans-serif';vc.textAlign='center';vc.lineWidth=7;vc.strokeStyle='#000';const ty=y+(i===2?58:-34);vc.strokeText(CALT[i],x,ty);vc.fillText(CALT[i],x,ty)})}
  if(mode==='play'&&det){const r=det.tick(wc.getImageData(0,0,work.width,work.height).data,!S.over&&!done());
-  if(r.dart){act('dart',r.dart);status(r.dart.t+' registrert. Trykk på pilen hvis det er feil.');hold=8}else if(r.pulled){if(G.darts.length&&!done())act('next');status(MSG.klar);hold=0}else if(hold>0&&/ser|klar/.test(r.s))hold--;else status(MSG[r.s]||'');
+  if(r.dart){act('dart',r.dart);status(r.dart.t+' registrert. Trykk på pilen hvis det er feil.');hold=8}else if((r.pulled&&G.darts.length||r.cleared&&G.darts.length===3)&&!done()){act('next');status(done()?'Ferdig!':G.names.length>1?'Skiva er tom. '+G.names[S.i]+' sin tur.':'Skiva er tom. Ny runde.');hold=14}else if(hold>0&&/ser|klar/.test(r.s))hold--;else status(MSG[r.s]||'');
   G.darts.forEach(d=>{if(d.x==null)return;const[x,y]=ap(det.toImg,d.x,d.y);vc.beginPath();vc.arc(x,y,11,0,7);vc.lineWidth=4;vc.strokeStyle='#4df0ff';vc.stroke()})}}
 let hold=0;
 const startPts=()=>{if(sim.on)return CAL.map(p=>sim.pr(...p));const W=work.width,H=work.height;if(calPts&&calPts.w===W&&calPts.h===H)return calPts.p.map(p=>[...p]);const r=Math.min(W,H)*.36/170;return CAL.map(([x,y])=>[W/2+x*r,H/2+y*r])};
